@@ -100,6 +100,22 @@ output "k8up_s3_secret_key" {
 }
 
 # ──────────────────────────────────────────────
+# Monitoring (Loki)
+# ──────────────────────────────────────────────
+
+output "loki_s3_access_key_id" {
+  description = "S3-compat access key ID for Loki. Retrieve with: terraform output -raw loki_s3_access_key_id"
+  value       = oci_identity_customer_secret_key.loki.id
+  sensitive   = true
+}
+
+output "loki_s3_secret_key" {
+  description = "S3-compat secret key for Loki. Only retrievable at create time. Retrieve with: terraform output -raw loki_s3_secret_key"
+  value       = oci_identity_customer_secret_key.loki.key
+  sensitive   = true
+}
+
+# ──────────────────────────────────────────────
 # MySQL
 # ──────────────────────────────────────────────
 
