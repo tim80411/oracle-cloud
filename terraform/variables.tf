@@ -100,3 +100,12 @@ variable "k8up_backup_user_email" {
   description = "Email address attached to the dedicated k8up service IAM user"
   type        = string
 }
+
+# ──────────────────────────────────────────────
+# Monitoring (Loki)
+# ──────────────────────────────────────────────
+
+variable "loki_user_email" {
+  description = "Email address attached to the dedicated Loki service IAM user"
+  type        = string
+}
