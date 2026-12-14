@@ -15,3 +15,8 @@ terraform.tfvars
 
 # macOS
 .DS_Store
+
+# Local credentials: .env holds cloud keys, only the example is tracked
+.env
+.env.*
+!.env.example
