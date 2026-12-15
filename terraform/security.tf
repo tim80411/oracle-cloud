@@ -41,17 +41,10 @@ resource "oci_core_security_list" "k8s" {
     }
   }
 
-  # Allow SSH (for Bastion Service or direct access)
-  ingress_security_rules {
-    protocol    = "6"
-    source      = "0.0.0.0/0"
-    source_type = "CIDR_BLOCK"
-    stateless   = false
-    tcp_options {
-      min = 22
-      max = 22
-    }
-  }
+  # SSH is intentionally NOT open to the internet.
+  # Day-to-day SSH goes over Tailscale (private network, no inbound rule needed).
+  # Emergency access goes through the OCI Bastion Service, whose sessions
+  # originate inside the VCN and are already allowed by the VCN rule above.
 
   # ── Egress ──
 
