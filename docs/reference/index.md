@@ -45,11 +45,11 @@
 # Terraform
 cd terraform && tf-oci plan && tf-oci apply
 
-# SSH
+# SSH（經 Tailscale 或 Bastion 通道，詳見 docs/guides/ssh-access.md）
 ssh oci-cp / ssh oci-worker-1 / ssh oci-worker-2
 
-# cloud-init completion check
-ssh ubuntu@<ip> 'cat /tmp/cloud-init-done'
+# cloud-init completion check（連線方式見 docs/guides/ssh-access.md）
+ssh oci-cp 'cat /tmp/cloud-init-done'
 
 # K8s cluster status
 ssh oci-cp 'kubectl get nodes && kubectl get pods -A'

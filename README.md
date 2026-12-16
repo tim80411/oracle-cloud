@@ -108,23 +108,25 @@ tf-oci init && tf-oci plan && tf-oci apply
 
 After `terraform apply`, cloud-init automatically prepares all nodes (~10-15 minutes).
 
+Nodes do not expose SSH port 22 to the internet. Connect through an OCI Bastion port-forwarding session (Tailscale is an optional alternative); see [docs/guides/ssh-access.md](docs/guides/ssh-access.md). In the commands below, `ssh <cp>`, `ssh <w1>` and `ssh <w2>` mean connecting to that node through the open tunnel (`ssh -i <key> -p 2222 ubuntu@127.0.0.1`).
+
 ```bash
 # 1. Wait for cloud-init to complete on Control Plane
-ssh ubuntu@<cp-public-ip> 'cat /tmp/cloud-init-done'
+ssh <cp> 'cat /tmp/cloud-init-done'
 
 # 2. Initialize K8s cluster (kubeadm init, Flannel, ingress-nginx, cert-manager, ArgoCD)
-ssh ubuntu@<cp-public-ip>
+ssh <cp>
 ./init-control-plane.sh
 
 # 3. Wait for cloud-init to complete on Workers
-ssh ubuntu@<w1-public-ip> 'cat /tmp/cloud-init-done'
-ssh ubuntu@<w2-public-ip> 'cat /tmp/cloud-init-done'
+ssh <w1> 'cat /tmp/cloud-init-done'
+ssh <w2> 'cat /tmp/cloud-init-done'
 
 # 4. Join workers to cluster
-ssh ubuntu@<w1-public-ip>
+ssh <w1>
 ./join-cluster.sh 10.0.0.3
 
-ssh ubuntu@<w2-public-ip>
+ssh <w2>
 ./join-cluster.sh 10.0.0.3
 ```
 
@@ -152,10 +154,8 @@ terraform taint 'oci_core_instance.worker[0]'
 terraform taint 'oci_core_instance.worker[1]'
 tf-oci apply
 
-# 2. Clean old SSH host keys
-ssh-keygen -R <old-cp-ip>
-ssh-keygen -R <old-w1-ip>
-ssh-keygen -R <old-w2-ip>
+# 2. Clean old SSH host keys (the Bastion tunnel appears as 127.0.0.1:2222)
+ssh-keygen -R "[127.0.0.1]:2222"
 
 # 3. Repeat Layer 2 setup above
 ```
@@ -164,7 +164,7 @@ ssh-keygen -R <old-w2-ip>
 - Control Plane Private IP is fixed at `10.0.0.3` (survives rebuild)
 - NLB Reserved IP is static (survives rebuild)
 - Block Volume data is preserved (`prevent_destroy` enabled)
-- Public IPs will change — update SSH configs accordingly
+- Public IPs will change; reconnect through a new Bastion session (see [docs/guides/ssh-access.md](docs/guides/ssh-access.md)) — cloud-init does not install Tailscale
 - cloud-init takes ~10-15 minutes, check with `cat /tmp/cloud-init-done`
 
 ## Key Constraints

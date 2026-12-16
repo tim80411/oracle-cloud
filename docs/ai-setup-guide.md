@@ -73,13 +73,14 @@ cd .. && tf-oci init && tf-oci plan && tf-oci apply
 
 **Watch for:**
 - `Out of host capacity` error → ARM instances are scarce; retry at different times or try another Availability Domain
-- Check cloud-init completion: `ssh ubuntu@<ip> 'cat /tmp/cloud-init-done'`
-- Get VM IPs from: `terraform output`
+- Check cloud-init completion: `cat /tmp/cloud-init-done` on each node (SSH port 22 is not open to the internet; connect via an OCI Bastion session, see [docs/guides/ssh-access.md](guides/ssh-access.md))
+- Get VM private IPs and the Bastion OCID from: `terraform output`
 
 ## Step 6: Initialize Kubernetes Control Plane
 
 ```bash
-ssh ubuntu@<control_plane_public_ip>
+# Connect via Bastion tunnel first: [docs/guides/ssh-access.md](guides/ssh-access.md)
+ssh -i <private-key> -p 2222 ubuntu@127.0.0.1
 ./init-control-plane.sh
 ```
 
@@ -108,7 +109,8 @@ Copy this output — needed for the next step.
 Repeat for **each** worker node:
 
 ```bash
-ssh ubuntu@<worker_public_ip>
+# Open a Bastion tunnel to the worker's private IP first
+ssh -i <private-key> -p 2222 ubuntu@127.0.0.1
 ./join-cluster.sh <paste the full kubeadm join command from Step 6>
 ```
 
@@ -192,8 +194,8 @@ terraform taint 'oci_core_instance.worker[0]'
 terraform taint 'oci_core_instance.worker[1]'
 tf-oci apply
 
-# 2. Clear old SSH host keys
-ssh-keygen -R <old-ip>
+# 2. Clear old SSH host keys (Bastion tunnel appears as 127.0.0.1:2222)
+ssh-keygen -R "[127.0.0.1]:2222"
 
 # 3. Repeat Steps 6-8 above
 
