@@ -305,4 +305,5 @@ sudo /usr/local/sbin/etcd-backup.sh --label pre-upgrade-1.33
 | 演練失敗在 `age: error: no identity matched any of the recipients` | 這份備份不是加密給這把私鑰：比對演練開頭印出的公鑰與 cp 上的 `recipients.txt`；換過金鑰的話，舊備份要用舊私鑰 |
 | 退出碼 4：`expected exactly one running etcd container` | `crictl -r unix:///run/containerd/containerd.sock ps --name etcd` 看容器狀態 |
 | 退出碼 7：`HTTP 000` | 連不上端點：DNS、出站網路或 `S3_ENDPOINT` 打錯 |
+| 退出碼 7：`upload of … failed: HTTP 4xx`，但上傳其實可能已經成功 | 上傳逾時或連線中斷時 curl 會重試（最多 2 次）。憑證不能覆寫，所以「第一次其實寫進去了、只是回應沒收到」時，重試會被拒，這次備份就被記成失敗。分辨方法：在 cp 的 `journalctl -u etcd-backup.service` 找這次的 `encrypted: etcd-<時間>.tar.zst.age … sha256=<值>`，再用管理員憑證 `oci os object head -bn etcd-backups --name daily/etcd-<時間>.tar.zst.age`。物件存在且 `opc-meta-sha256` 等於那個值（沒有這個欄位就下載下來算 `sha256sum`）→ 備份是好的，只是被記成失敗；告警在下一次成功後會消，要馬上消就手動 `systemctl start etcd-backup.service`。物件不存在 → 真的沒上傳，照一般上傳失敗處理 |
 | 演練失敗在 `snapshot key count … differs` | 下載的檔案不是 cp 當時產生的那一份，或快照在傳輸後被改過；換前一份再試並保留這份做調查 |

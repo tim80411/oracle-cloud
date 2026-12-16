@@ -154,6 +154,10 @@ if [[ -n $ETCDUTL && ! -x $ETCDUTL ]]; then fail "--etcdutl $ETCDUTL is not exec
 
 # 先讀私鑰再下載：貼錯東西的話馬上知道，不用等下載完
 read_identity
+# 私鑰讀完之後，這個腳本的標準輸入一律換成 /dev/null：之後的 oci、docker、etcdutl
+# 不管會不會讀標準輸入，都讀不到私鑰（標準輸入是管線時 read_identity 已讀到 EOF，
+# 是終端機時則只讀了一行）。私鑰只經由下面的 printf 管線交給 age-keygen 與 age。
+exec </dev/null
 id_pub=$(printf '%s\n' "$IDENTITY_DATA" | age-keygen -y) || fail "age-keygen could not read the private key"
 log "private key read from standard input; its public key: $(printf '%s' "$id_pub" | tr '\n' ' ')"
 
@@ -165,12 +169,12 @@ mkdir "$P"
 # ── 1–2. 取得加密檔並比對 sha256 ──────────────
 expected_sha=''
 if [[ -n $LATEST ]]; then
-  name=$(oci os object list --bucket-name "$BUCKET" --prefix "$LATEST" --all --fields name,timeCreated |
+  name=$(oci os object list --bucket-name "$BUCKET" --prefix "$LATEST" --all --fields name,timeCreated </dev/null |
     jq -r '(.data // []) | sort_by(."time-created") | last | .name // empty')
   [[ -n $name ]] || fail "no objects under $BUCKET/$LATEST"
   log "downloading $name"
-  oci os object get --bucket-name "$BUCKET" --name "$name" --file "$TMP/backup.age" >/dev/null
-  expected_sha=$(oci os object head --bucket-name "$BUCKET" --name "$name" |
+  oci os object get --bucket-name "$BUCKET" --name "$name" --file "$TMP/backup.age" </dev/null >/dev/null
+  expected_sha=$(oci os object head --bucket-name "$BUCKET" --name "$name" </dev/null |
     jq -r 'to_entries[] | select(.key | ascii_downcase == "opc-meta-sha256") | .value' | head -n 1 || true)
   ENC=$TMP/backup.age
 else
@@ -217,9 +221,9 @@ image=${ETCD_IMAGE:-$(meta etcd_image)}
 if [[ -z $ETCDUTL && ( -z $image || $image == unknown ) ]]; then fail "no etcd image in meta.txt; pass --etcd-image"; fi
 etcdutl_run() {
   if [[ -n $ETCDUTL ]]; then
-    "$ETCDUTL" "$@"
+    "$ETCDUTL" "$@" </dev/null
   else
-    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$TMP:$TMP" --entrypoint etcdutl "$image" "$@"
+    docker run --rm --network none --user "$(id -u):$(id -g)" -v "$TMP:$TMP" --entrypoint etcdutl "$image" "$@" </dev/null
   fi
 }
 
