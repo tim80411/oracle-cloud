@@ -99,6 +99,16 @@ output "k8up_s3_secret_key" {
   sensitive   = true
 }
 
+output "etcd_backup_bucket_name" {
+  description = "Object Storage bucket for encrypted etcd snapshots"
+  value       = oci_objectstorage_bucket.etcd_backups.name
+}
+
+output "etcd_backup_writer_user_id" {
+  description = "OCID of the create-only etcd backup user (its Customer Secret Key is created outside Terraform; see docs/guides/etcd-backup-restore.md)"
+  value       = oci_identity_user.etcd_backup_writer.id
+}
+
 # ──────────────────────────────────────────────
 # Monitoring (Loki)
 # ──────────────────────────────────────────────

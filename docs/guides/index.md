@@ -37,6 +37,12 @@ ArgoCD App-of-Apps pattern，從 private `k8s-apps` repo 自動同步。
 
 **完整操作紀錄：** [logging/layer3-setup-log.md](logging/layer3-setup-log.md)
 
+## 備份與還原
+
+cp 主機的 systemd timer 每天把 etcd 快照連同 PKI 打包，用 age 加密後以「只能新增物件」的憑證上傳到 Object Storage；唯一的解密私鑰只存在管理員的密碼管理員。安裝、日常檢查、升級前手動備份、還原演練與災難還原步驟：
+
+**完整操作說明：** [etcd-backup-restore.md](etcd-backup-restore.md)
+
 ## Identity & SSO
 
 PocketID (self-hosted OIDC) → OCI Console SSO，使用者首次登入會自動 JIT-provision 進 `PocketID-Users` 群組。

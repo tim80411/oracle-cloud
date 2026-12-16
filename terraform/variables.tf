@@ -102,6 +102,15 @@ variable "k8up_backup_user_email" {
 }
 
 # ──────────────────────────────────────────────
+# Backups (etcd)
+# ──────────────────────────────────────────────
+
+variable "etcd_backup_user_email" {
+  description = "Email address attached to the dedicated create-only etcd backup IAM user"
+  type        = string
+}
+
+# ──────────────────────────────────────────────
 # Monitoring (Loki)
 # ──────────────────────────────────────────────
 
