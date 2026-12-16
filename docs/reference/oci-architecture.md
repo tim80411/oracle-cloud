@@ -39,9 +39,10 @@ flowchart TB
     Internet -->|"HTTP/HTTPS 80/443"| ReservedIP
     ReservedIP -.->|bound to private IP| CP
     User -->|"SSH 22 (Bastion session)"| Bastion
-    Bastion -.->|managed SSH session / Tailscale 為選用| CP
+    Bastion -.->|managed SSH session| CP
     Bastion -.-> W1
     Bastion -.-> W2
+    User -.->|"Tailscale（選用）"| CP
 
     PubSubnet --> IGW --> Internet
 

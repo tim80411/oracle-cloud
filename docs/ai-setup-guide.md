@@ -79,8 +79,8 @@ cd .. && tf-oci init && tf-oci plan && tf-oci apply
 ## Step 6: Initialize Kubernetes Control Plane
 
 ```bash
-# Connect via Bastion tunnel first: [docs/guides/ssh-access.md](guides/ssh-access.md)
-ssh -i <private-key> -p 2222 ubuntu@127.0.0.1
+# Connect via Bastion tunnel first: see docs/guides/ssh-access.md
+ssh -i <private-key> -p 2222 -o HostKeyAlias=oci-cp ubuntu@127.0.0.1
 ./init-control-plane.sh
 ```
 
@@ -109,8 +109,8 @@ Copy this output — needed for the next step.
 Repeat for **each** worker node:
 
 ```bash
-# Open a Bastion tunnel to the worker's private IP first
-ssh -i <private-key> -p 2222 ubuntu@127.0.0.1
+# Open a Bastion tunnel to the worker's private IP first (HostKeyAlias must differ per node)
+ssh -i <private-key> -p 2222 -o HostKeyAlias=<oci-worker-1|oci-worker-2> ubuntu@127.0.0.1
 ./join-cluster.sh <paste the full kubeadm join command from Step 6>
 ```
 
@@ -194,8 +194,8 @@ terraform taint 'oci_core_instance.worker[0]'
 terraform taint 'oci_core_instance.worker[1]'
 tf-oci apply
 
-# 2. Clear old SSH host keys (Bastion tunnel appears as 127.0.0.1:2222)
-ssh-keygen -R "[127.0.0.1]:2222"
+# 2. Clear old SSH host keys (one per HostKeyAlias)
+ssh-keygen -R oci-cp; ssh-keygen -R oci-worker-1; ssh-keygen -R oci-worker-2
 
 # 3. Repeat Steps 6-8 above
 

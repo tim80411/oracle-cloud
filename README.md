@@ -108,7 +108,7 @@ tf-oci init && tf-oci plan && tf-oci apply
 
 After `terraform apply`, cloud-init automatically prepares all nodes (~10-15 minutes).
 
-Nodes do not expose SSH port 22 to the internet. Connect through an OCI Bastion port-forwarding session (Tailscale is an optional alternative); see [docs/guides/ssh-access.md](docs/guides/ssh-access.md). In the commands below, `ssh <cp>`, `ssh <w1>` and `ssh <w2>` mean connecting to that node through the open tunnel (`ssh -i <key> -p 2222 ubuntu@127.0.0.1`).
+Nodes do not expose SSH port 22 to the internet. Connect through an OCI Bastion port-forwarding session (Tailscale is an optional alternative); see [docs/guides/ssh-access.md](docs/guides/ssh-access.md). In the commands below, `ssh <cp>`, `ssh <w1>` and `ssh <w2>` mean connecting to that node through the open tunnel (`ssh -i <key> -p 2222 -o HostKeyAlias=<node-name> ubuntu@127.0.0.1`, with a distinct `HostKeyAlias` per node such as `oci-cp`, `oci-worker-1`, `oci-worker-2`, because all tunnels share `127.0.0.1:2222`).
 
 ```bash
 # 1. Wait for cloud-init to complete on Control Plane
@@ -154,8 +154,10 @@ terraform taint 'oci_core_instance.worker[0]'
 terraform taint 'oci_core_instance.worker[1]'
 tf-oci apply
 
-# 2. Clean old SSH host keys (the Bastion tunnel appears as 127.0.0.1:2222)
-ssh-keygen -R "[127.0.0.1]:2222"
+# 2. Clean old SSH host keys (one per HostKeyAlias)
+ssh-keygen -R oci-cp
+ssh-keygen -R oci-worker-1
+ssh-keygen -R oci-worker-2
 
 # 3. Repeat Layer 2 setup above
 ```

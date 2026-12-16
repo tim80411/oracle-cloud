@@ -35,9 +35,11 @@ Bastion 走 VCN 內部規則，不受 22 埠關閉影響。對外讀者不需要
 4. 另開終端機連進節點：
 
    ```bash
-   ssh -i <私鑰> -p 2222 ubuntu@127.0.0.1
+   ssh -i <私鑰> -p 2222 -o HostKeyAlias=<節點名稱> ubuntu@127.0.0.1
    ```
+
+   三台節點都經由 `127.0.0.1:2222` 連線，known_hosts 只會記下一把主機金鑰；不加 `HostKeyAlias`（例如 `oci-cp`、`oci-worker-1`、`oci-worker-2`）的話，換連第二台時 SSH 會報 `REMOTE HOST IDENTIFICATION HAS CHANGED` 並拒絕連線。
 
 5. 用完刪除 session：`oci bastion session delete --session-id <SESSION_OCID>`。
 
-連不同節點時，重複以上步驟並換 `<節點私有 IP>`（Control Plane 固定為 `10.0.0.3`）。每個節點重建後 host key 會變，連線前先 `ssh-keygen -R "[127.0.0.1]:2222"`。
+連不同節點時，重複以上步驟並換 `<節點私有 IP>`（Control Plane 固定為 `10.0.0.3`）。節點重建後 host key 會變，連線前先 `ssh-keygen -R <節點名稱>`（即當時用的 `HostKeyAlias`）。
