@@ -1,0 +1,21 @@
+# etcd 快照備份（age 加密、只能新增物件的上傳憑證）
+# 由 install.sh 安裝到 /etc/systemd/system/；說明見 docs/guides/etcd-backup-restore.md
+[Unit]
+Description=etcd snapshot backup to Object Storage (age-encrypted, create-only upload)
+Wants=network-online.target
+After=network-online.target containerd.service kubelet.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/etcd-backup.sh
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+UMask=0077
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=30min
+# 只讀 /etc 與 /usr；寫入的位置都在 /var/lib 與 /run 底下
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes

@@ -1,0 +1,13 @@
+# 每天 01:15 UTC 執行 etcd-backup.service。
+# 時間避開 02:00 之後的其他備份排程；Persistent=true 讓關機期間錯過的那一次在開機後補跑。
+[Unit]
+Description=Daily etcd snapshot backup
+
+[Timer]
+OnCalendar=*-*-* 01:15:00 UTC
+Persistent=true
+RandomizedDelaySec=5min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target
