@@ -16,7 +16,7 @@ cd terraform && tf-oci init && tf-oci plan && tf-oci apply    # 主要基礎設�
 cloud-init 自動安裝基礎環境（containerd, kubeadm），接著手動執行腳本初始化叢集。
 
 **快速流程：**
-1. `terraform apply` 後等 cloud-init 完成（~10-15 分鐘）：`ssh ubuntu@<ip> 'cat /tmp/cloud-init-done'`
+1. `terraform apply` 後等 cloud-init 完成（~10-15 分鐘）：登入節點後 `cat /tmp/cloud-init-done`（SSH 22 埠未對公網開放，連線方式見 [ssh-access.md](ssh-access.md)）
 2. Control Plane：`./init-control-plane.sh`
 3. 取得 join command：`sudo kubeadm token create --print-join-command`
 4. Workers：`./join-cluster.sh <kubeadm-join-command>`

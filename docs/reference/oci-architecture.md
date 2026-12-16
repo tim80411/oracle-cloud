@@ -15,7 +15,7 @@ flowchart TB
         subgraph VCN["VCN: k8s-vcn · 10.0.0.0/16"]
             IGW{{Internet Gateway}}
 
-            subgraph PubSubnet["Public Subnet · 10.0.0.0/24<br/>(k8s-security-list: 22/80/443 + VCN-internal all)"]
+            subgraph PubSubnet["Public Subnet · 10.0.0.0/24<br/>(k8s-security-list: 80/443 + VCN-internal all)"]
                 CP["k8s-control-plane<br/>VM.Standard.A1.Flex<br/>2 OCPU / 12 GB<br/>private IP: 10.0.0.3 (fixed)<br/>━━━━━━━━━━━━<br/>kubeadm + Flannel CNI<br/>ingress-nginx (hostNetwork)<br/>cert-manager · ArgoCD"]
                 W1["k8s-worker-1<br/>A1.Flex · 1 OCPU / 6 GB"]
                 W2["k8s-worker-2<br/>A1.Flex · 1 OCPU / 6 GB"]
@@ -38,10 +38,11 @@ flowchart TB
 
     Internet -->|"HTTP/HTTPS 80/443"| ReservedIP
     ReservedIP -.->|bound to private IP| CP
-    User -->|"SSH 22"| Bastion
+    User -->|"SSH 22 (Bastion session)"| Bastion
     Bastion -.->|managed SSH session| CP
     Bastion -.-> W1
     Bastion -.-> W2
+    User -.->|"Tailscale（選用）"| CP
 
     PubSubnet --> IGW --> Internet
 
