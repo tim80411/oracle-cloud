@@ -62,6 +62,8 @@ cp 主機上的 systemd timer 每天 01:15 UTC 執行 `etcd-backup.sh`，一次�
 
 只用一把金鑰。私鑰只存在你的密碼管理員：不顯示在終端機、不寫成檔案。`new-age-key.sh` 把這件事做成固定步驟：私鑰經剪貼簿進密碼管理員，再從密碼管理員複製回來核對，通過後才輸出公鑰。
 
+**在密碼管理員所在的那一台 Mac 上執行。** 透過遠端終端機（例如 SSH 連到另一台 Mac）操作時，腳本的 `pbcopy`／`pbpaste` 用的是遠端那台的剪貼簿，和你眼前這台的剪貼簿不相通：私鑰貼不進密碼管理員，核對也會失敗。
+
 1. 如果有剪貼簿歷史工具，先暫停它（它會記下私鑰）。
 2. 執行：
 
@@ -130,6 +132,8 @@ cp 主機上的 systemd timer 每天 01:15 UTC 執行 `etcd-backup.sh`，一次�
 
    管線中途失敗的話，key 可能已經建立但沒寫進去：用 `oci iam customer-secret-key list --user-id "$USER_ID"` 找到它、`oci iam customer-secret-key delete` 刪掉再重來（每個使用者最多 2 把）。
 
+   新建立的 key 大約要 3–5 分鐘才會全部生效，第 7 步的權限測試至少等 5 分鐘再跑。
+
 6. 檢查設定（不連網）：
 
    ```bash
@@ -142,13 +146,19 @@ cp 主機上的 systemd timer 每天 01:15 UTC 執行 `etcd-backup.sh`，一次�
    ssh oci-cp 'sudo /usr/local/sbin/etcd-backup.sh --selftest'
    ```
 
-   全部 `PASS` 才繼續。結果的意義：
+   全部 `PASS`、退出碼 0 才繼續。每一項的判定：
 
-   | 項目 | 預期 | 不符時 |
-   |------|------|--------|
-   | create new object | HTTP 200 | 見「疑難排解」 |
-   | overwrite／GET／HEAD／DELETE／list | 4xx | 憑證權限過大：檢查 policy 是否被改過，**不要啟用** |
-   | wrong Content-MD5／wrong x-amz-content-sha256 | 4xx | 兩個都沒被拒收時測試失敗：代表 HTTP 200 無法證明內容完整 |
+   | 項目 | `PASS` | `FAIL` | `INCONCLUSIVE`（無法判定） |
+   |------|--------|--------|---------------------------|
+   | create new object | HTTP 200 | 其他回應，見「疑難排解」 | 身分驗證錯誤（`SignatureDoesNotMatch` 等）、沒有錯誤碼的 403。這時後面的項目不跑 |
+   | overwrite／GET／HEAD／DELETE／list | 被權限拒絕。OCI 實測回 `404 NoSuchBucket`；HEAD 沒有 body，只有 404 | 2xx：憑證權限過大，檢查 policy 是否被改過，**不要啟用** | 身分驗證錯誤；沒有錯誤碼的 403（例如 HEAD）；5xx；連不上 |
+   | wrong Content-MD5／wrong x-amz-content-sha256 | 至少一個被拒收（帶錯誤碼的 4xx，例如 `400 BadDigest`） | 兩個都被接受：HTTP 200 無法證明內容完整 | 兩個都沒被拒收，且至少一個的回應看不出伺服器有沒有驗（身分驗證錯誤、沒有錯誤碼、5xx） |
+
+   退出碼：0 全部通過；7 至少一項 `FAIL`；75 沒有 `FAIL` 但有 `INCONCLUSIVE`。
+
+   **新憑證要等 3–5 分鐘才會全部生效。** 這段期間 OCI 會間歇回 `403 SignatureDoesNotMatch`，不代表 secret 抄錯。這個錯誤發生在權限檢查之前，證明不了「被拒絕」，所以腳本把它算成 `INCONCLUSIVE` 並以退出碼 75 結束，訊息會提示稍後重跑。拿到 75 就過幾分鐘再跑一次，直到全部 `PASS`。
+
+   拒絕項目顯示 `404 NoSuchBucket` 是正常的：OCI 對沒有權限的請求一律回這個，不透露 bucket 存不存在。同一次測試剛在這個 bucket 建立物件成功，所以這裡的 404 只可能是權限拒絕。
 
 8. 第一次正式備份，看 log：
 
@@ -158,7 +168,7 @@ cp 主機上的 systemd timer 每天 01:15 UTC 執行 `etcd-backup.sh`，一次�
 
    最後一行應該是 `etcd-backup: backup ok: kind=daily object=etcd-<時間>.tar.zst.age …`。
 
-9. 清掉 `selftest/` 的測試物件（不清也會在一天後自動刪除），再演練一次還原（見「五、還原演練」）。演練前先從密碼管理員複製私鑰：
+9. 清掉 `selftest/` 的測試物件（不清也會在一天後自動刪除），再演練一次還原（見「五、還原演練」）。在密碼管理員那台 Mac 上，先從密碼管理員複製私鑰：
 
    ```bash
    oci os object list -bn etcd-backups --prefix selftest/ --query 'data[].name'
@@ -201,8 +211,8 @@ cat /var/lib/node_exporter/textfile_collector/etcd_backup.prom
 | 4 | 拍快照 | 找不到執行中的 etcd 容器、`etcdctl snapshot save` 失敗 |
 | 5 | 快照檢查 | 快照小於 5 MB、key 太少、`etcdutl` 檢查失敗 |
 | 6 | 打包、加密 | 加密後的檔案不是 age 格式（拒絕上傳） |
-| 7 | 上傳 | HTTP 不是 200、連不上端點 |
-| 75 | — | 另一個備份正在執行 |
+| 7 | 上傳 | HTTP 不是 200、連不上端點；`--selftest` 有一項 `FAIL` |
+| 75 | — | 另一個備份正在執行；`--selftest` 無法判定（新憑證還沒全部生效，稍後重跑） |
 
 ## 四、手動備份（升級前）
 
@@ -223,6 +233,8 @@ sudo /usr/local/sbin/etcd-backup.sh --label pre-upgrade-1.33
 | `kubeadm upgrade` 前 | 升級前手動備份的 `manual/<label>/` |
 
 需要：macOS（`pbpaste`、`pbcopy`）、`oci` CLI（管理員憑證）、docker、age、zstd、jq。
+
+**在密碼管理員所在的那一台 Mac 上執行。** 透過遠端終端機操作時，`pbpaste` 讀的是遠端那台的剪貼簿，和你從密碼管理員複製的那台不相通，演練通常會停在退出碼 2（讀不到私鑰）。
 
 1. 從密碼管理員那一筆複製私鑰。
 2. 執行。大括號裡先把剪貼簿送進管線，再立刻清空剪貼簿：
@@ -270,7 +282,7 @@ sudo /usr/local/sbin/etcd-backup.sh --label pre-upgrade-1.33
 
 ### S3 憑證
 
-用「二、安裝」第 5 步建一把新的寫進 `s3.env`，跑 `--selftest`，再用 `oci iam customer-secret-key delete` 刪舊的。
+用「二、安裝」第 5 步建一把新的寫進 `s3.env`，等約 5 分鐘讓它全部生效，跑 `--selftest`（退出碼 75 就稍後重跑），再用 `oci iam customer-secret-key delete` 刪舊的。
 
 ### age 金鑰（換金鑰）
 
@@ -297,11 +309,12 @@ sudo /usr/local/sbin/etcd-backup.sh --label pre-upgrade-1.33
 
 | 症狀 | 處理 |
 |------|------|
-| `--selftest` 的 create 回 403 `SignatureDoesNotMatch` | `S3_REGION` 或端點的 region 不對，或 secret 抄錯 |
-| create 回 403／404，key 與端點確認無誤 | IAM 變更要幾分鐘才生效，稍後重試；也確認第 2 步沒有把 `can-use-customer-secret-keys` 關掉。仍然不行時，代表 S3 相容 API 寫入時還要 bucket 權限：在 `etcd-backup.tf` 的 policy 加 `Allow group etcd-backup-writer to inspect buckets in tenancy where target.bucket.name = 'etcd-backups'`（不行再改成 `read buckets`，只含 bucket metadata，不含物件內容）再測 |
+| `--selftest` 退出碼 75（`selftest inconclusive`），項目顯示 `403 SignatureDoesNotMatch` 或沒有錯誤碼的 403 | 新建立的 Customer Secret Key 大約要 3–5 分鐘才會全部生效，這段期間間歇回 `SignatureDoesNotMatch` 是正常的，不代表 secret 抄錯。過幾分鐘重跑 `--selftest`。超過 10 分鐘仍然如此，才檢查 `S3_REGION`、端點裡的 region 與 secret |
+| `--selftest` 的拒絕項目顯示 `HTTP 404 NoSuchBucket` | 正常，這就是 OCI 的權限拒絕（不透露 bucket 存不存在）。`PASS` 就不用處理 |
+| create 回 403 `AccessDenied`／404 `NoSuchBucket`，key 與端點確認無誤 | IAM 變更要幾分鐘才生效，稍後重試；也確認第 2 步沒有把 `can-use-customer-secret-keys` 關掉。仍然不行時，代表 S3 相容 API 寫入時還要 bucket 權限：在 `etcd-backup.tf` 的 policy 加 `Allow group etcd-backup-writer to inspect buckets in tenancy where target.bucket.name = 'etcd-backups'`（不行再改成 `read buckets`，只含 bucket metadata，不含物件內容）再測 |
 | 退出碼 3：`recipients.txt … not an age X25519 public key` | 該行不是 `age1` 開頭、62 字元的公鑰（常見：貼成了私鑰、少貼字元） |
 | 退出碼 3：`recipients.txt … is a post-quantum recipient (age1pq1...)` | 產生金鑰時加了 `-pq`，cp 的 age 不能用。用 `new-age-key.sh`（或不加參數的 `age-keygen`）重新產生 |
-| 演練退出碼 2：`no AGE-SECRET-KEY-1... line on standard input` | 剪貼簿裡不是私鑰（已被清空、或複製到公鑰）：從密碼管理員重新複製私鑰再跑 |
+| 演練退出碼 2：`no AGE-SECRET-KEY-1... line on standard input` | 剪貼簿裡不是私鑰（已被清空、或複製到公鑰）：從密碼管理員重新複製私鑰再跑。透過遠端終端機執行時，遠端那台讀不到你這台的剪貼簿：改在密碼管理員那台 Mac 上執行 |
 | 演練失敗在 `age: error: no identity matched any of the recipients` | 這份備份不是加密給這把私鑰：比對演練開頭印出的公鑰與 cp 上的 `recipients.txt`；換過金鑰的話，舊備份要用舊私鑰 |
 | 退出碼 4：`expected exactly one running etcd container` | `crictl -r unix:///run/containerd/containerd.sock ps --name etcd` 看容器狀態 |
 | 退出碼 7：`HTTP 000` | 連不上端點：DNS、出站網路或 `S3_ENDPOINT` 打錯 |

@@ -27,7 +27,9 @@
 #   /etc/etcd-backup/recipients.txt   age X25519 公鑰（age1…），平常一把；多把時一行一把，# 開頭是註解
 #
 # 退出碼：0 成功；2 參數錯誤；3 設定或前置條件；4 拍快照；5 快照檢查；
-#         6 打包或加密；7 上傳；75 已有另一個備份在執行
+#         6 打包或加密；7 上傳（--selftest：有檢查失敗）；
+#         75 暫時性，稍後重跑：已有另一個備份在執行，或 --selftest 無法判定
+#            （憑證還沒全面生效，請求在權限檢查之前就被擋下）
 #
 # ETCD_BACKUP_* 環境變數可以改路徑與門檻，給測試用；systemd unit 不設定它們。
 
@@ -389,6 +391,33 @@ resp_error_code() {
   awk 'match($0, /<Code>[^<]*<\/Code>/) { print substr($0, RSTART + 6, RLENGTH - 13); exit }' "$WORK/resp.body"
 }
 
+# 身分驗證錯誤：伺服器還沒認出這把憑證，請求在權限檢查之前就被擋下。新建立的
+# Customer Secret Key 大約要 3–5 分鐘才會全面生效，這段期間會間歇出現
+# SignatureDoesNotMatch。這類回應證明不了「權限拒絕」。
+readonly RE_AUTH_ERROR='^(SignatureDoesNotMatch|InvalidAccessKeyId|AuthorizationHeaderMalformed|RequestTimeTooSkewed|MissingSecurityHeader|InvalidSecurity|InvalidToken|ExpiredToken|NotAuthenticated)$'
+
+# classify_denial HTTP_CODE ERROR_CODE：一個「應該被拒絕」的請求，回應算哪一種
+#   allowed       被允許了（2xx）：權限太大
+#   denied        權限檢查確實拒絕了
+#   inconclusive  請求沒走到權限檢查，或看不出來
+# 規則：
+#   - 2xx                                 → allowed
+#   - 身分驗證錯誤碼、401                  → inconclusive
+#   - 404（有無錯誤碼都算；HEAD 沒有 body）→ denied。OCI 對沒有權限的請求回
+#     404 NoSuchBucket，不透露 bucket 存不存在；同一個 bucket 剛剛才建立物件成功，
+#     所以這裡的 404 只可能是權限拒絕
+#   - 其他 4xx 帶有非身分驗證的錯誤碼（例如 403 AccessDenied）→ denied
+#   - 其他 4xx 沒有錯誤碼（例如 HEAD 的 403：分不出是簽章失敗還是拒絕）→ inconclusive
+#   - 000（連不上）、3xx、5xx             → inconclusive
+classify_denial() {
+  local code=$1 err=$2
+  if [[ $code =~ ^2[0-9][0-9]$ ]]; then echo allowed; return; fi
+  if [[ $code == 401 || ( -n $err && $err =~ $RE_AUTH_ERROR ) ]]; then echo inconclusive; return; fi
+  if [[ $code == 404 ]]; then echo denied; return; fi
+  if [[ $code =~ ^4[0-9][0-9]$ && -n $err ]]; then echo denied; return; fi
+  echo inconclusive
+}
+
 # s3_put KEY FILE MD5_B64 SHA256_HEX：設定 HTTP_CODE
 # Content-MD5 讓伺服器端驗證收到的位元組；x-amz-content-sha256 放真實雜湊並納入簽章；
 # x-amz-meta-sha256 讓叢集外的演練可以比對下載下來的檔案。
@@ -643,7 +672,8 @@ run_refresh_metrics() {
 # x-amz-content-sha256（上傳成功的證據靠它們）。測試物件放在 selftest/，
 # lifecycle 會在一天後刪掉；憑證本身刪不掉它，這正是要證明的事。
 run_selftest() {
-  local canary key md5 sha bad fails=0 integrity=0 code
+  local canary key md5 sha bad code err verdict
+  local fails=0 integrity=0 integrity_unknown=0 inconclusive=0
   require_root
   acquire_lock
   need_cmds age curl openssl sha256sum flock awk sed
@@ -659,26 +689,47 @@ run_selftest() {
   sha=$(sha256_of "$canary")
   key="selftest/etcd-backup-selftest-$TS-$(openssl rand -hex 4).age"
 
-  expect_allowed() {
-    if [[ $2 == 200 ]]; then
-      log "PASS  $1: HTTP $2"
-    else
-      log "FAIL  $1: HTTP $2 $(resp_error_code) (expected 200)"
-      fails=$((fails + 1))
-    fi
-  }
   expect_denied() {
-    if [[ $2 =~ ^4[0-9][0-9]$ ]]; then
-      log "PASS  $1: HTTP $2 $(resp_error_code) (denied as expected)"
+    # expect_denied <說明> <HTTP 狀態碼>（錯誤碼從這次的回應 body 讀）
+    err=$(resp_error_code)
+    verdict=$(classify_denial "$2" "$err")
+    case $verdict in
+      denied) log "PASS  $1: HTTP $2 ${err:-(no body)} (denied as expected)" ;;
+      allowed)
+        log "FAIL  $1: HTTP $2 (allowed; this key has more than create permission)"
+        fails=$((fails + 1))
+        ;;
+      *)
+        log "INCONCLUSIVE  $1: HTTP $2 ${err:-(no body)} (rejected before the permission check, or cannot tell; not proof of a denial)"
+        inconclusive=$((inconclusive + 1))
+        ;;
+    esac
+  }
+  integrity_check() {
+    # integrity_check <說明>：用剛剛那次 s3_put 的結果。只有「帶非身分驗證錯誤碼的
+    # 4xx（404 除外）」算伺服器因為雜湊不符而拒收；SignatureDoesNotMatch 可能只是
+    # 憑證還沒生效，也可能是伺服器把內容雜湊算進簽章，兩者分不出來
+    err=$(resp_error_code)
+    if [[ $HTTP_CODE =~ ^4[0-9][0-9]$ && $HTTP_CODE != 404 && -n $err && ! $err =~ $RE_AUTH_ERROR ]]; then
+      log "PASS  $1 rejected: HTTP $HTTP_CODE $err"
+      integrity=$((integrity + 1))
+    elif [[ $HTTP_CODE =~ ^2[0-9][0-9]$ ]]; then
+      log "WARN  $1 was accepted: HTTP $HTTP_CODE"
     else
-      log "FAIL  $1: HTTP $2 (expected a 4xx denial)"
-      fails=$((fails + 1))
+      log "WARN  $1: HTTP $HTTP_CODE ${err:-(no body)} (cannot tell whether the server checked the hash)"
+      integrity_unknown=$((integrity_unknown + 1))
     fi
   }
 
   s3_put "$key" "$canary" "$md5" "$sha"
-  expect_allowed "create new object $key" "$HTTP_CODE"
-  if [[ $HTTP_CODE != 200 ]]; then
+  err=$(resp_error_code)
+  if [[ $HTTP_CODE == 200 ]]; then
+    log "PASS  create new object $key: HTTP 200"
+  elif [[ $HTTP_CODE == 401 || ( -n $err && $err =~ $RE_AUTH_ERROR ) || ( $HTTP_CODE == 403 && -z $err ) ]]; then
+    log "INCONCLUSIVE  create new object: HTTP $HTTP_CODE ${err:-(no body)}"
+    die 75 "selftest inconclusive: the server did not accept this key yet. A new Customer Secret Key takes about 3-5 minutes to work everywhere; rerun --selftest in a few minutes. If it keeps failing after that, check S3_SECRET_ACCESS_KEY and S3_REGION"
+  else
+    log "FAIL  create new object $key: HTTP $HTTP_CODE ${err:-(no body)} (expected 200)"
     die 7 "cannot create objects; check the policy, the key, S3_ENDPOINT and S3_REGION before anything else"
   fi
 
@@ -696,27 +747,30 @@ run_selftest() {
   # 完整性：故意送錯的雜湊，伺服器應該拒收（新的物件名稱，跟覆寫無關）
   bad=$(printf 'not-the-payload' | openssl dgst -md5 -binary | openssl base64 -A)
   s3_put "${key%.age}-badmd5.age" "$canary" "$bad" "$sha"
-  if [[ $HTTP_CODE =~ ^4 ]]; then
-    log "PASS  wrong Content-MD5 rejected: HTTP $HTTP_CODE $(resp_error_code)"
-    integrity=$((integrity + 1))
-  else
-    log "WARN  wrong Content-MD5 was not rejected: HTTP $HTTP_CODE"
-  fi
+  integrity_check "wrong Content-MD5"
   bad=$(printf 'not-the-payload' | sha256sum)
   bad=${bad%% *}
   s3_put "${key%.age}-badsha.age" "$canary" "$md5" "$bad"
-  if [[ $HTTP_CODE =~ ^4 ]]; then
-    log "PASS  wrong x-amz-content-sha256 rejected: HTTP $HTTP_CODE $(resp_error_code)"
-    integrity=$((integrity + 1))
-  else
-    log "WARN  wrong x-amz-content-sha256 was not rejected: HTTP $HTTP_CODE"
-  fi
+  integrity_check "wrong x-amz-content-sha256"
   if [[ $integrity -eq 0 ]]; then
-    log "FAIL  the server verified neither Content-MD5 nor x-amz-content-sha256; HTTP 200 would not prove the bytes arrived intact"
-    fails=$((fails + 1))
+    if [[ $integrity_unknown -gt 0 ]]; then
+      log "INCONCLUSIVE  could not show that the server verifies Content-MD5 or x-amz-content-sha256"
+      inconclusive=$((inconclusive + 1))
+    else
+      log "FAIL  the server verified neither Content-MD5 nor x-amz-content-sha256; HTTP 200 would not prove the bytes arrived intact"
+      fails=$((fails + 1))
+    fi
   fi
 
-  if [[ $fails -gt 0 ]]; then die 7 "selftest: $fails check(s) failed"; fi
+  if [[ $fails -gt 0 ]]; then
+    if [[ $inconclusive -gt 0 ]]; then
+      die 7 "selftest: $fails check(s) failed and $inconclusive inconclusive; do not enable the timer"
+    fi
+    die 7 "selftest: $fails check(s) failed; do not enable the timer"
+  fi
+  if [[ $inconclusive -gt 0 ]]; then
+    die 75 "selftest inconclusive: $inconclusive check(s) could not be decided (authentication errors such as SignatureDoesNotMatch, or no error code), so they prove nothing. A new Customer Secret Key takes about 3-5 minutes to work everywhere; rerun --selftest in a few minutes. If it persists, check S3_SECRET_ACCESS_KEY and S3_REGION"
+  fi
   log "selftest ok: this key can create objects but cannot overwrite, read, delete or list"
   log "leftover test objects under selftest/ are removed by the bucket lifecycle rule after one day"
 }

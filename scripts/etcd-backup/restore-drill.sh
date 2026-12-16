@@ -268,8 +268,8 @@ if [[ $DEEP == 1 ]]; then
     fail "temporary etcd did not become healthy"
   fi
   count_prefix() {
-    docker exec "$CNAME" etcdctl --endpoints=http://127.0.0.1:2379 get "$1" --prefix --count-only --write-out=json |
-      jq -r '.count // 0'
+    docker exec "$CNAME" etcdctl --endpoints=http://127.0.0.1:2379 get "$1" --prefix --count-only --write-out=fields </dev/null |
+      awk -F ' : ' '$1 == "\"Count\"" && $2 ~ /^[0-9]+$/ { print $2; found = 1 } END { exit !found }'
   }
   total=$(count_prefix /registry/)
   namespaces=$(count_prefix /registry/namespaces/)
