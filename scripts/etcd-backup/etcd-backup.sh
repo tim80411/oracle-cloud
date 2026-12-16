@@ -24,7 +24,7 @@
 # 設定檔（擁有者必須是 root，見 docs/guides/etcd-backup-restore.md）：
 #   /etc/etcd-backup/s3.env           S3_ENDPOINT、S3_REGION、S3_BUCKET、
 #                                     S3_ACCESS_KEY_ID、S3_SECRET_ACCESS_KEY；權限 0600
-#   /etc/etcd-backup/recipients.txt   age X25519 公鑰（age1…），一行一把，# 開頭是註解
+#   /etc/etcd-backup/recipients.txt   age X25519 公鑰（age1…），平常一把；多把時一行一把，# 開頭是註解
 #
 # 退出碼：0 成功；2 參數錯誤；3 設定或前置條件；4 拍快照；5 快照檢查；
 #         6 打包或加密；7 上傳；75 已有另一個備份在執行
@@ -308,8 +308,10 @@ load_config() {
   [[ $S3_SECRET_ACCESS_KEY =~ $RE_SECRET_KEY ]] || die 3 "S3_SECRET_ACCESS_KEY is missing or malformed"
 }
 
-# 只接受傳統 X25519 公鑰（age1 開頭、共 62 字元）：主機上 apt 版的 age 不支援
-# post-quantum 金鑰。有任何一行看不懂就整個失敗，不會「略過壞行、少加密給一個人」。
+# 只接受傳統 X25519 公鑰（age1 開頭、共 62 字元）：主機上 apt 版的 age（1.1.1）不支援
+# post-quantum 金鑰（age1pq1…，用 age-keygen -pq 產生的）。平常用一把公鑰就好，
+# 多把時一行一把，任何一把的私鑰都能解密。
+# 有任何一行看不懂就整個失敗，不會「略過壞行、少加密給一把」。
 check_recipients() {
   local line n=0
   RECIPIENT_COUNT=0
@@ -319,6 +321,9 @@ check_recipients() {
     n=$((n + 1))
     line=${line%$'\r'}
     if [[ -z ${line//[[:space:]]/} || $line =~ $RE_COMMENT ]]; then continue; fi
+    if [[ $line == age1pq1* ]]; then
+      die 3 "$RECIPIENTS_FILE line $n is a post-quantum recipient (age1pq1...); the age on this host cannot encrypt to it. Generate the key with plain age-keygen (without -pq)"
+    fi
     [[ $line =~ $RE_AGE_X25519 ]] || die 3 "$RECIPIENTS_FILE line $n is not an age X25519 public key (age1..., 62 characters)"
     RECIPIENT_COUNT=$((RECIPIENT_COUNT + 1))
   done <"$RECIPIENTS_FILE"

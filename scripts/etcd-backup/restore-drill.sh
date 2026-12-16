@@ -3,8 +3,8 @@
 # restore-drill.sh — 在叢集外證明 etcd 備份還原得回來
 # ──────────────────────────────────────────────
 #
-# 在管理員的電腦（不是 cp）上執行，用叢集外保管的 age 私鑰解密。這正是 cp 全毀時
-# 要走的那條路，所以演練也只在叢集外做。
+# 在管理員的電腦（不是 cp）上手動執行，用存在密碼管理員裡的 age 私鑰解密。這正是
+# cp 全毀時要走的那條路，所以演練也只在叢集外做。要人提供私鑰，所以不排程。
 #   1. 取得加密檔：本機檔案，或用 oci CLI（管理員憑證）下載 bucket 裡最新的一份
 #   2. 比對 sha256（上傳時寫在物件 metadata 的 sha256，有的話）
 #   3. age 解密 → zstd 解壓 → tar 解開到 0700 暫存目錄
@@ -14,12 +14,15 @@
 #   7. --deep：另外起一個暫時的 etcd（docker、沒有網路），數 /registry/ 底下的 key
 #   8. 結束時刪掉所有明文（失敗時也刪）。只印數字與檔名，不印任何 key 的值
 #
-# 用法：
-#   restore-drill.sh --identity ~/.config/etcd-backup/identity.txt --latest daily/
-#   restore-drill.sh --identity - --file ./etcd-20270101T011500Z.tar.zst.age
+# 用法（macOS：先從密碼管理員複製私鑰；大括號裡先把剪貼簿送進管線，再立刻清空剪貼簿）：
+#   { pbpaste; pbcopy </dev/null; } | restore-drill.sh --latest daily/
+#   { pbpaste; pbcopy </dev/null; } | restore-drill.sh --file ./etcd-20270101T011500Z.tar.zst.age
+#   restore-drill.sh --latest daily/    標準輸入是終端機時會提示貼上，輸入不顯示
+#
+# 私鑰只從標準輸入讀（AGE-SECRET-KEY-1… 那一行；其他行忽略）。不接受檔案路徑，
+# 不放進命令列參數，也不寫到磁碟：只存在這個 shell 的變數裡，用管線交給 age。
 #
 # 選項：
-#   --identity PATH|-   age 私鑰檔（可以是用 age -p 加密過的檔案）；- 代表從標準輸入讀
 #   --file PATH         使用本機已有的加密檔
 #   --latest PREFIX     用 oci CLI 下載 PREFIX 底下最新的一份（daily/、weekly/、manual/<label>/）
 #   --bucket NAME       bucket 名稱，預設 etcd-backups
@@ -28,14 +31,13 @@
 #   --deep              起一個暫時的 etcd 數 key（需要 docker）
 #   --min-sealed-keys N --deep 時 sealed-secrets 金鑰至少要有幾把（預設 1）
 #
-# 私鑰不會出現在命令列參數裡，也不會另存到磁碟：檔案路徑或標準輸入直接交給 age。
 # 退出碼：0 演練通過；1 演練失敗；2 參數錯誤
 
 set -Eeuo pipefail
 umask 077
 export LC_ALL=C
 
-IDENTITY=''
+IDENTITY_DATA=''
 FILE=''
 LATEST=''
 BUCKET=etcd-backups
@@ -50,6 +52,9 @@ CNAME=''
 readonly RESTORE_KEY_TOLERANCE=32
 readonly RE_UINT='^[0-9]+$'
 readonly RE_PREFIX='^(daily|weekly|manual)/([a-z0-9][a-z0-9._-]*/)?$'
+# X25519 私鑰：AGE-SECRET-KEY-1 加 58 個 bech32 字元。post-quantum（AGE-SECRET-KEY-PQ-1…）
+# 與 plugin 私鑰不會用在這些備份上
+readonly RE_AGE_SECRET='^AGE-SECRET-KEY-1[02-9AC-HJ-NP-Z]{58}$'
 
 log() { printf 'restore-drill: %s\n' "$*" >&2; }
 fail() {
@@ -62,6 +67,7 @@ cleanup() {
   local rc=$?
   trap - ERR
   set +eu
+  IDENTITY_DATA=''
   if [[ -n $CNAME ]]; then docker rm -f "$CNAME" >/dev/null 2>&1; fi
   if [[ -n $TMP && -d $TMP ]]; then
     chmod -R u+w "$TMP" 2>/dev/null
@@ -90,6 +96,25 @@ sha256_of() {
   echo "${out%% *}"
 }
 
+# 私鑰只放在變數裡。交給其他程式一律用 printf（shell 內建，不會產生一個把私鑰
+# 當參數的程序）接管線；不用 here-string，舊版 bash 會把 here-string 寫成暫存檔。
+read_identity() {
+  local raw=''
+  if [[ -t 0 ]]; then
+    log "paste the AGE-SECRET-KEY-1... line from your password manager and press Enter (input is hidden)"
+    IFS= read -r -s raw || true
+    printf '\n' >&2
+  else
+    raw=$(cat)
+  fi
+  IDENTITY_DATA=$(printf '%s\n' "$raw" | tr -d ' \t\r' | grep -E "$RE_AGE_SECRET" || true)
+  raw=''
+  if [[ -z $IDENTITY_DATA ]]; then
+    log "ERROR: no AGE-SECRET-KEY-1... line on standard input. Copy the private key from your password manager, then: { pbpaste; pbcopy </dev/null; } | $0 ..."
+    exit 2
+  fi
+}
+
 json_uint() {
   local v
   v=$(printf '%s' "$1" | jq -er --arg f "$2" '.[$f]') || fail "etcdutl status has no field $2"
@@ -99,7 +124,10 @@ json_uint() {
 
 while [[ $# -gt 0 ]]; do
   case $1 in
-    --identity) IDENTITY=${2-}; shift 2 || { usage >&2; exit 2; } ;;
+    --identity)
+      log "ERROR: --identity is not supported; the private key is read from standard input only (it never goes into a file or onto the command line)"
+      exit 2
+      ;;
     --file) FILE=${2-}; shift 2 || { usage >&2; exit 2; } ;;
     --latest) LATEST=${2-}; shift 2 || { usage >&2; exit 2; } ;;
     --bucket) BUCKET=${2-}; shift 2 || { usage >&2; exit 2; } ;;
@@ -112,7 +140,6 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-if [[ -z $IDENTITY ]]; then log "ERROR: --identity is required"; exit 2; fi
 if [[ -n $FILE && -n $LATEST ]] || [[ -z $FILE && -z $LATEST ]]; then
   log "ERROR: give exactly one of --file or --latest"
   exit 2
@@ -120,19 +147,15 @@ fi
 if [[ -n $LATEST && ! $LATEST =~ $RE_PREFIX ]]; then log "ERROR: --latest must be daily/, weekly/ or manual/<label>/"; exit 2; fi
 if [[ ! $MIN_SEALED =~ $RE_UINT ]]; then log "ERROR: --min-sealed-keys must be an integer"; exit 2; fi
 
-need_cmds age zstd tar sha256sum jq awk find
+need_cmds age age-keygen zstd tar sha256sum jq awk find grep tr
 if [[ -n $LATEST ]]; then need_cmds oci; fi
 if [[ -z $ETCDUTL || $DEEP == 1 ]]; then need_cmds docker; fi
 if [[ -n $ETCDUTL && ! -x $ETCDUTL ]]; then fail "--etcdutl $ETCDUTL is not executable"; fi
 
-if [[ $IDENTITY == - ]]; then
-  if [[ -t 0 ]]; then log "paste the AGE-SECRET-KEY-1... line, then press Ctrl-D"; fi
-else
-  [[ -f $IDENTITY && -r $IDENTITY ]] || fail "cannot read identity file $IDENTITY"
-  if [[ -n $(find "$IDENTITY" -prune \( -perm -0040 -o -perm -0004 \) -print) ]]; then
-    log "warning: $IDENTITY is readable by group or others; chmod 600 it"
-  fi
-fi
+# 先讀私鑰再下載：貼錯東西的話馬上知道，不用等下載完
+read_identity
+id_pub=$(printf '%s\n' "$IDENTITY_DATA" | age-keygen -y) || fail "age-keygen could not read the private key"
+log "private key read from standard input; its public key: $(printf '%s' "$id_pub" | tr '\n' ' ')"
 
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/etcd-drill.XXXXXX")
 TMP=$(cd "$TMP" && pwd -P)
@@ -165,7 +188,8 @@ fi
 
 # ── 3. 解密 ───────────────────────────────────
 # age 的格式自帶驗證：金鑰不對、檔案被截斷或改過，這一步都會失敗
-age -d -i "$IDENTITY" "$ENC" | zstd -d -q -c | tar -x -f - -C "$P"
+printf '%s\n' "$IDENTITY_DATA" | age -d -i - "$ENC" | zstd -d -q -c | tar -x -f - -C "$P"
+IDENTITY_DATA=''
 log "decrypted and unpacked"
 
 # ── 4. 檔案與雜湊 ─────────────────────────────

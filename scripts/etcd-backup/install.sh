@@ -89,7 +89,7 @@ config_ok=0
 if [[ -f $CONFIG_DIR/s3.env && -f $CONFIG_DIR/recipients.txt ]]; then
   if "$BIN" --check-config; then config_ok=1; fi
 else
-  [[ -f $CONFIG_DIR/recipients.txt ]] || log "missing $CONFIG_DIR/recipients.txt (age X25519 public keys, one per line)"
+  [[ -f $CONFIG_DIR/recipients.txt ]] || log "missing $CONFIG_DIR/recipients.txt (the age X25519 public key age1...; one per line if there are more)"
   [[ -f $CONFIG_DIR/s3.env ]] || log "missing $CONFIG_DIR/s3.env (S3_ENDPOINT, S3_REGION, S3_BUCKET, S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY)"
 fi
 
