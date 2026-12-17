@@ -110,6 +110,11 @@ variable "etcd_backup_user_email" {
   type        = string
 }
 
+variable "pv_backup_user_email" {
+  description = "Email address attached to the dedicated create-only PV backup IAM user"
+  type        = string
+}
+
 # ──────────────────────────────────────────────
 # Monitoring (Loki)
 # ──────────────────────────────────────────────

@@ -18,6 +18,7 @@ k8up_backup_user_email = "you+k8up-backup@example.com"
 
 # Backups (etcd)
 etcd_backup_user_email = "you+etcd-backup@example.com"
+pv_backup_user_email   = "you+pv-backup@example.com"
 
 # Monitoring (Loki)
 loki_user_email = "you+loki@example.com"
