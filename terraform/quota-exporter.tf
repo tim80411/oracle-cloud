@@ -25,7 +25,7 @@
 # — the failure mode being an exporter that quietly returns nothing.
 # Every instance in this compartment is a cluster node and every granted
 # permission is read-only, so the blast radius is "any pod on any node
-# can read quota numbers".
+# can read quota numbers, metrics, and bucket/object names".
 
 resource "oci_identity_dynamic_group" "quota_exporter" {
   compartment_id = var.tenancy_ocid
@@ -57,6 +57,14 @@ resource "oci_identity_policy" "quota_exporter" {
     # never oci_vcn/VnicToNetworkBytes — the latter counts intra-cluster traffic
     # and overstates real egress by ~4x.
     "Allow dynamic-group ${oci_identity_dynamic_group.quota_exporter.name} to read metrics in tenancy",
+
+    # Object Storage per-tier bytes (Standard / Archive each have their own
+    # Free allowance). Only an object listing reports the tier, so the exporter
+    # lists buckets and their objects on a slow clock. `inspect` returns names
+    # and sizes, never object contents. These two lines were first added by hand
+    # on 2026-08-16; keeping them here stops a full apply from dropping them.
+    "Allow dynamic-group ${oci_identity_dynamic_group.quota_exporter.name} to inspect buckets in tenancy",
+    "Allow dynamic-group ${oci_identity_dynamic_group.quota_exporter.name} to inspect objects in tenancy",
   ]
 }
 
