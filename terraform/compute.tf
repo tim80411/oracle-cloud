@@ -45,6 +45,13 @@ resource "oci_core_instance" "control_plane" {
     }
   }
 
+  # Metadata service v2 only: v2 requires an `Authorization: Bearer Oracle`
+  # header, which a plain GET cannot carry. Every in-cluster consumer
+  # (instance-principal signer, cloud-init, the OCI agent) already speaks v2.
+  instance_options {
+    are_legacy_imds_endpoints_disabled = true
+  }
+
   is_pv_encryption_in_transit_enabled = true
 
   lifecycle {
@@ -98,6 +105,13 @@ resource "oci_core_instance" "worker" {
       desired_state = "ENABLED"
       name          = "Bastion"
     }
+  }
+
+  # Metadata service v2 only: v2 requires an `Authorization: Bearer Oracle`
+  # header, which a plain GET cannot carry. Every in-cluster consumer
+  # (instance-principal signer, cloud-init, the OCI agent) already speaks v2.
+  instance_options {
+    are_legacy_imds_endpoints_disabled = true
   }
 
   is_pv_encryption_in_transit_enabled = true
