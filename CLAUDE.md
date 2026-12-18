@@ -82,7 +82,7 @@ cd terraform && terraform fmt -check -recursive
 ## VM Rebuild Notes
 
 - **OCI metadata change = VM force replace.** Editing cloud-init content triggers VM destruction/recreation. Use `terraform taint` for intentional rebuilds.
-- **Reserved Public IP may lose binding** after infrastructure changes. Verify with `curl http://<INGRESS-IP>`. Fix by taint-rebuilding `oci_core_public_ip.nlb` only (see `docs/troubleshooting/logging/2026-02-10-nlb-troubleshooting.md`).
+- **Reserved Public IP may lose binding** after infrastructure changes. Verify with `curl http://<INGRESS-IP>`. Fix by re-binding it with `tf-oci apply -target=oci_core_public_ip.nlb` (never taint it: a new reserved IP gets a new address). See `docs/troubleshooting/logging/2026-02-10-nlb-troubleshooting.md`).
 - **SSH host keys change** on VM rebuild. Run `ssh-keygen -R <old-host>` before reconnecting. SSH 22 is closed to the public internet and cloud-init does not install Tailscale, so the first connection to a rebuilt node must go through an OCI Bastion port-forwarding session (see `docs/guides/ssh-access.md`). After installing Tailscale, update `~/.ssh/config` HostName entries (`oci-cp`, `oci-worker-1`, `oci-worker-2`) to the nodes' new Tailscale addresses.
 - **cloud-init takes ~10-15 minutes.** Check completion: `ssh <node> 'cat /tmp/cloud-init-done'` (via the Bastion tunnel for new nodes, via Tailscale afterwards).
 
@@ -100,12 +100,14 @@ oci network public-ip get --public-ip-id <RESERVED_IP_OCID> | jq '.data["assigne
 # If null → IP is unbound, traffic won't reach the control plane
 ```
 
-**Fix (if Reserved IP is unbound):**
+**Fix (if Reserved IP is unbound) — re-bind it in place:**
 ```bash
 cd terraform
-tf-oci taint oci_core_public_ip.nlb
-tf-oci plan && tf-oci apply
+tf-oci plan -target=oci_core_public_ip.nlb    # must show: ~ update in-place (private_ip_id)
+tf-oci apply -target=oci_core_public_ip.nlb
 ```
+
+Never `taint` this resource: destroying a reserved IP releases it, and the replacement gets a different address, so every DNS A record pointing at it breaks.
 
 ## init-control-plane.sh Execution Notes
 

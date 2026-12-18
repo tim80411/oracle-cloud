@@ -222,7 +222,7 @@ See **[Troubleshooting Guide](docs/troubleshooting.md)** for detailed steps.
 | External traffic times out | Check Reserved IP binding, verify Ingress uses hostNetwork on 80/443 |
 | iptables blocking traffic | cloud-init should handle this; check `iptables -L INPUT -n` |
 | Ingress not listening on 80/443 | `init-control-plane.sh` patches hostNetwork automatically |
-| Reserved IP binding lost | Taint-rebuild `oci_core_public_ip.nlb` (see ingress IP troubleshooting doc) |
+| Reserved IP binding lost | Re-bind with `tf-oci apply -target=oci_core_public_ip.nlb` (plan must be an in-place update; never taint it, or the address changes) |
 
 ## For AI
 

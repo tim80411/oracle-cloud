@@ -164,13 +164,15 @@ oci network public-ip get --public-ip-id <RESERVED_IP_OCID> | jq '.data["assigne
 # If null → IP is unbound, traffic won't reach the control plane
 ```
 
-**Fix — taint-rebuild the Reserved Public IP:**
+**Fix — re-bind the Reserved Public IP in place:**
 
 ```bash
 cd terraform
-tf-oci taint oci_core_public_ip.nlb
-tf-oci plan && tf-oci apply
+tf-oci plan -target=oci_core_public_ip.nlb    # must show: ~ update in-place (private_ip_id)
+tf-oci apply -target=oci_core_public_ip.nlb
 ```
+
+Never `taint` this resource: destroying a reserved IP releases it, and the replacement gets a different address, so every DNS A record pointing at it breaks.
 
 ### VM Rebuild
 
