@@ -7,8 +7,8 @@ Internet
     |
     v
 +---------------------------+
-|  Network Load Balancer    |  Reserved Public IP
-|  (Layer 4, TCP 443/80)   |  No bandwidth limit
+|  Reserved Public IP       |  Attached to the control
+|  (TCP 443/80)             |  plane private IP
 +------------+--------------+
              | Private IP
              v
@@ -40,9 +40,9 @@ Internet
 ## Networking Requirements
 
 - **1 VCN** with public and private subnets
-- **1 Network Load Balancer** with reserved public IP
-  - TCP 443 listener -> Control Plane Ingress Controller
-  - TCP 80 listener -> Control Plane Ingress Controller (HTTP redirect)
+- **1 Reserved Public IP** attached to the Control Plane private IP
+  - TCP 443 -> Control Plane Ingress Controller
+  - TCP 80 -> Control Plane Ingress Controller (HTTP redirect)
 - **Internet Gateway** for outbound access
 - **Security Lists / NSGs** to restrict traffic
 
@@ -65,7 +65,7 @@ Internet
 
 ## Design Decisions
 
-1. **NLB over Flexible LB**: No 10 Mbps bandwidth limit; preserves client IP; sufficient for L4 forwarding
+1. **Reserved IP on the Control Plane instead of a load balancer**: No bandwidth limit; preserves client IP; no extra component
 2. **2 Workers over 1**: Better fault tolerance (OCI idle reclaim risk); enables rolling updates
 3. **Full K8s over K3s**: Learning full Kubernetes architecture (user preference)
 4. **Control Plane also runs workloads**: Maximizes available resources in free tier

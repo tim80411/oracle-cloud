@@ -12,7 +12,7 @@
 - 三層架構：Infrastructure (Terraform) → Platform (kubeadm) → Application (GitOps)
 - K8s 核心組件：apiserver、etcd、scheduler、controller-manager、kube-proxy、coredns
 - 平台組件：Flannel (CNI)、ingress-nginx、cert-manager、ArgoCD
-- 流量路徑：Internet → NLB → ingress-nginx → Service → Pod
+- 流量路徑：Internet → Reserved Public IP → ingress-nginx → Service → Pod
 - Design Decision：CP 也排程工作負載（Always Free 資源限制下的取捨）
 
 **研究問題（Phase 1）：** ✅ 已完成

@@ -17,7 +17,7 @@ resource "oci_core_security_list" "k8s" {
     stateless   = false
   }
 
-  # Allow HTTP from internet (NLB health checks + traffic)
+  # Allow HTTP from internet (traffic to the ingress controller)
   ingress_security_rules {
     protocol    = "6" # TCP
     source      = "0.0.0.0/0"

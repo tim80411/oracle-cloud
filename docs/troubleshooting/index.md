@@ -17,9 +17,8 @@ Extract from the two logging files below.
 ## Diagnostic Tools
 
 ```bash
-# NLB automated check
-./scripts/check-nlb.sh          # check only
-./scripts/check-nlb.sh --fix    # check + remediation commands
+# Ingress public IP reachability
+curl --max-time 5 http://<INGRESS-IP>
 
 # K8s cluster health
 ssh oci-cp 'kubectl get nodes && kubectl get pods -A'
@@ -36,5 +35,5 @@ ssh oci-cp 'kubectl get certificate -A && kubectl get challenge -A'
 
 ## Detailed Guides
 
-- **[logging/troubleshooting.md](logging/troubleshooting.md)** — 通用診斷指南（OCI 帳號、NLB、iptables、Ingress）
-- **[logging/2026-02-10-nlb-troubleshooting.md](logging/2026-02-10-nlb-troubleshooting.md)** — NLB 連線問題根因分析（HostPort、iptables、Reserved IP 綁定失效）
+- **[logging/troubleshooting.md](logging/troubleshooting.md)** — 通用診斷指南（OCI 帳號、Reserved IP、iptables、Ingress）
+- **[logging/2026-02-10-nlb-troubleshooting.md](logging/2026-02-10-nlb-troubleshooting.md)** — 對外連線問題根因分析紀錄（HostPort、iptables、Reserved IP 綁定失效）

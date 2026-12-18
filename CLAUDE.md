@@ -9,7 +9,7 @@ Self-managed Kubernetes cluster on Oracle Cloud Infrastructure (OCI) using **onl
 ## Architecture
 
 3-layer deployment:
-- **Layer 1 (Terraform):** VCN, 3x ARM VMs (A1.Flex), NLB, Bastion, Block Volume, Object Storage — fully automated
+- **Layer 1 (Terraform):** VCN, 3x ARM VMs (A1.Flex), Reserved Public IP (attached to the control plane), Bastion, Block Volume, Object Storage — fully automated
 - **Layer 2 (cloud-init + scripts):** kubeadm K8s cluster, Flannel CNI, ingress-nginx, cert-manager, ArgoCD — cloud-init automates env prep, scripts automate K8s init
 - **Layer 3 (GitOps):** ArgoCD App-of-Apps syncs from private `k8s-apps` repo via SSH deploy key
 
@@ -30,11 +30,11 @@ Then manually run scripts:
 
 | Component | Version |
 |-----------|---------|
-| Kubernetes | v1.32.x |
+| Kubernetes | v1.32.13 |
 | Flannel | latest |
-| ingress-nginx | v1.12.0 |
+| ingress-nginx | v1.15.1 |
 | cert-manager | v1.19.3 |
-| ArgoCD | stable |
+| ArgoCD | v3.5.13 |
 
 ## Repository Structure
 
@@ -70,7 +70,7 @@ cd terraform && terraform fmt -check -recursive
 
 ## Key Constraints
 
-- **Always Free limits are hard ceilings.** 4 ARM OCPU, 24 GB RAM, 200 GB block storage, 1 NLB, 20 GB object storage. Check `docs/reference/always-free-resources.md` before adding resources.
+- **Always Free limits are hard ceilings.** 4 ARM OCPU, 24 GB RAM, 200 GB block storage, 20 GB object storage. Check `docs/reference/always-free-resources.md` before adding resources.
 - **Storage budget is fully utilized:** 3x50 GB boot volumes + 1x50 GB block volume = 200 GB.
 - **OCI idle reclaim risk:** Instances idle for 7 days (CPU/network/memory all <20%) may be reclaimed. The Block Volume on the control plane survives reclaim.
 - **Region:** ap-singapore-1. All Always Free resources must be in the home region.
@@ -82,41 +82,28 @@ cd terraform && terraform fmt -check -recursive
 ## VM Rebuild Notes
 
 - **OCI metadata change = VM force replace.** Editing cloud-init content triggers VM destruction/recreation. Use `terraform taint` for intentional rebuilds.
-- **NLB Reserved IP may lose binding** after infrastructure changes. Verify with `curl http://<NLB-IP>`. Fix by taint-rebuilding NLB only (see `docs/troubleshooting/logging/2026-02-10-nlb-troubleshooting.md`).
+- **Reserved Public IP may lose binding** after infrastructure changes. Verify with `curl http://<INGRESS-IP>`. Fix by taint-rebuilding `oci_core_public_ip.nlb` only (see `docs/troubleshooting/logging/2026-02-10-nlb-troubleshooting.md`).
 - **SSH host keys change** on VM rebuild. Run `ssh-keygen -R <old-host>` before reconnecting. SSH 22 is closed to the public internet and cloud-init does not install Tailscale, so the first connection to a rebuilt node must go through an OCI Bastion port-forwarding session (see `docs/guides/ssh-access.md`). After installing Tailscale, update `~/.ssh/config` HostName entries (`oci-cp`, `oci-worker-1`, `oci-worker-2`) to the nodes' new Tailscale addresses.
 - **cloud-init takes ~10-15 minutes.** Check completion: `ssh <node> 'cat /tmp/cloud-init-done'` (via the Bastion tunnel for new nodes, via Tailscale afterwards).
 
-## NLB Diagnostic Procedure
+## Ingress Public IP Diagnostic Procedure
 
-**When to run:** After `terraform apply`, or whenever `curl http://<NLB-IP>` fails unexpectedly.
+**When to run:** After `terraform apply`, or whenever `curl http://<INGRESS-IP>` fails unexpectedly.
 
-**Automated check:**
-```bash
-./scripts/check-nlb.sh          # check only
-./scripts/check-nlb.sh --fix    # check + show remediation commands
-```
-
-**Manual equivalent (if CLI tools unavailable):**
+**Manual check:**
 ```bash
 # 1. TCP connectivity
-curl --max-time 5 http://<NLB_IP>:80
+curl --max-time 5 http://<INGRESS_IP>:80
 
 # 2. Reserved IP binding (the silent failure — Terraform won't catch this)
 oci network public-ip get --public-ip-id <RESERVED_IP_OCID> | jq '.data["assigned-entity-id"]'
-# If null → IP is unbound, NLB traffic won't route
-
-# 3. Backend health
-oci nlb backend-set-health get \
-  --backend-set-name k8s-ingress-backend-set \
-  --network-load-balancer-id <NLB_OCID> | jq '.data.status'
+# If null → IP is unbound, traffic won't reach the control plane
 ```
 
-**Fix (if Reserved IP is unbound or NLB unreachable):**
+**Fix (if Reserved IP is unbound):**
 ```bash
 cd terraform
-tf-oci taint oci_network_load_balancer_network_load_balancer.k8s
-tf-oci taint oci_network_load_balancer_backend.control_plane_http
-tf-oci taint oci_network_load_balancer_backend.control_plane_https
+tf-oci taint oci_core_public_ip.nlb
 tf-oci plan && tf-oci apply
 ```
 
@@ -130,8 +117,8 @@ tf-oci plan && tf-oci apply
 
 - **iptables default REJECT rules** block all non-SSH traffic. cloud-init fixes this by adding ACCEPT rules for VCN CIDR (10.0.0.0/24) and Pod CIDR (10.244.0.0/16) to INPUT, and removing the REJECT rule from FORWARD chain.
 - **iptables INSERT position is critical:** OCI Ubuntu has REJECT at position 5 in INPUT chain. Must use `iptables -I INPUT 5` to insert BEFORE the REJECT rule. Using `-I INPUT 9` or higher positions will effectively append after REJECT, making rules useless.
-- **Port 80/443 must be explicitly opened** in iptables for external NLB traffic (done in k8s-control-plane.yaml only).
-- **ingress-nginx needs hostNetwork patch** for NLB to reach pods directly on port 80/443 (done in init-control-plane.sh).
+- **Port 80/443 must be explicitly opened** in iptables for external traffic arriving on the Reserved Public IP (done in k8s-control-plane.yaml only).
+- **ingress-nginx needs hostNetwork patch** so pods listen directly on the node's port 80/443 (done in init-control-plane.sh).
 - **cloud-init YAML gotcha:** Strings containing `: ` (colon+space) in runcmd must be wrapped in single quotes, e.g., `'echo "Next step: do something"'`. Otherwise YAML parses it as a dict and cloud-init fails silently.
 - **write_files with `owner: ubuntu:ubuntu` requires `defer: true`:** The ubuntu user may not exist during early cloud-init stages. Add `defer: true` to delay file creation until final stage when user is guaranteed to exist.
 
