@@ -16,11 +16,11 @@
 
 | Component | Version |
 |-----------|---------|
-| Kubernetes | v1.32.x |
+| Kubernetes | v1.32.13 |
 | Flannel | latest |
-| ingress-nginx | v1.12.0 |
+| ingress-nginx | v1.15.1 |
 | cert-manager | v1.19.3 |
-| ArgoCD | stable |
+| ArgoCD | v3.5.13 |
 
 ## Compute Allocation
 
@@ -54,8 +54,8 @@ ssh oci-cp 'cat /tmp/cloud-init-done'
 # K8s cluster status
 ssh oci-cp 'kubectl get nodes && kubectl get pods -A'
 
-# NLB health check
-./scripts/check-nlb.sh
+# Ingress public IP reachability
+curl --max-time 5 http://<INGRESS-IP>
 ```
 
 ## Credentials
@@ -63,7 +63,7 @@ ssh oci-cp 'kubectl get nodes && kubectl get pods -A'
 | Credential | Location |
 |------------|----------|
 | OCI API key | `~/.ssh/oci_api_key.pem` |
-| SSH key for VMs | `~/.ssh/id_rsa_oracle_cloud` |
+| SSH key for VMs | `~/.ssh/id_ed25519_oracle_cloud` |
 | S3 credentials (tfstate) | `~/.aws/credentials` `[oci]` |
 | Shell alias | `tf-oci` = `AWS_PROFILE=oci terraform` |
 

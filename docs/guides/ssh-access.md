@@ -12,7 +12,7 @@ Bastion 走 VCN 內部規則，不受 22 埠關閉影響。對外讀者不需要
 
 ## 透過 OCI Bastion 連線
 
-前置：已安裝並設定 `oci` CLI；`terraform output` 可取得 `bastion_id`、`control_plane_private_ip`、`worker_private_ips`。以下 `<私鑰>` / `<公鑰>` 是 VM 使用的 SSH 金鑰對（`scripts/setup.sh` 預設為 `~/.ssh/id_rsa_oracle_cloud` 與 `.pub`）。
+前置：已安裝並設定 `oci` CLI；`terraform output` 可取得 `bastion_id`、`control_plane_private_ip`、`worker_private_ips`。以下 `<私鑰>` / `<公鑰>` 是 VM 使用的 SSH 金鑰對（`scripts/setup.sh` 預設為 `~/.ssh/id_ed25519_oracle_cloud` 與 `.pub`）。
 
 1. 建立 port-forwarding session：
 

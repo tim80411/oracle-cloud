@@ -12,12 +12,6 @@ Terraform configuration for a self-managed Kubernetes cluster on Oracle Cloud In
                  |  Reserved Public IP |
                  +--------------------+
                            |
-                 +--------------------+
-                 | Network Load       |
-                 | Balancer (NLB)     |
-                 | TCP 80 / TCP 443   |
-                 +--------------------+
-                           |
      ┌─────────────────────────────────────────────┐
      │  VCN 10.0.0.0/16                            │
      │  ┌────────────────────────────────────────┐  │
@@ -52,23 +46,23 @@ Terraform configuration for a self-managed Kubernetes cluster on Oracle Cloud In
 | Arm RAM | 24 GB total (12+6+6) | 24 GB | 100% |
 | Boot Volumes | 150 GB (50 GB x 3) | 200 GB | 75% |
 | VCN | 1 | 2 | 50% |
-| NLB | 1 | 1 | 100% |
+| Reserved Public IP | 1 | - | - |
 | AMD Micro instances | 0 | 2 | Available |
 
 ## Traffic Flow
 
-1. Client sends HTTPS request to NLB's reserved public IP
-2. NLB forwards TCP 443 to Control Plane node (Ingress Controller)
+1. Client sends HTTPS request to the reserved public IP, which is attached to the Control Plane node
+2. The request reaches the Ingress Controller on the Control Plane (hostNetwork, TCP 80/443)
 3. Ingress Controller terminates TLS (via cert-manager + Let's Encrypt)
 4. Request is routed to the appropriate Pod (on any of the 3 nodes)
 5. Node-to-node communication uses private IPs within the VCN
 
 ## Security
 
-- **Inbound** restricted to ports 22 (SSH), 80 (HTTP), 443 (HTTPS)
+- **Inbound** from the internet restricted to ports 80 (HTTP) and 443 (HTTPS); SSH 22 is not open to the internet
 - **VCN internal** traffic fully open for K8s inter-node communication
 - **Outbound** fully open via Internet Gateway
-- **SSH access** via OCI Bastion Service (temporary sessions, max 3 hours)
+- **SSH access** via Tailscale; OCI Bastion Service (temporary sessions, max 3 hours) for emergency access
 
 ## Files
 
@@ -81,9 +75,9 @@ Terraform configuration for a self-managed Kubernetes cluster on Oracle Cloud In
 | `network.tf` | VCN, Internet Gateway, route table, subnet |
 | `security.tf` | Security list (inbound/outbound rules) |
 | `compute.tf` | 3x A1.Flex instances (1 control plane + 2 workers) |
-| `loadbalancer.tf` | NLB with reserved IP, TCP 80/443 listeners |
+| `loadbalancer.tf` | Reserved public IP attached to the control plane |
 | `bastion.tf` | OCI Bastion Service |
-| `outputs.tf` | Public/private IPs, NLB IP, bastion OCID |
+| `outputs.tf` | Public/private IPs, ingress IP, bastion OCID |
 
 ## Usage
 
@@ -98,10 +92,10 @@ terraform apply
 
 ## Post-Provisioning (Manual)
 
-1. SSH to control plane via Bastion or public IP
+1. SSH to control plane via an OCI Bastion session (see `docs/guides/ssh-access.md`)
 2. Install kubeadm, kubelet, kubectl on all 3 nodes
 3. `kubeadm init` on control plane (remove default taint to allow workloads)
 4. `kubeadm join` on both workers
 5. Install Nginx Ingress Controller
 6. Install cert-manager + Let's Encrypt ClusterIssuer
-7. Point your domain DNS to NLB public IP
+7. Point your domain DNS to the reserved public IP

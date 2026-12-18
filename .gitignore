@@ -20,3 +20,6 @@ terraform.tfvars
 .env
 .env.*
 !.env.example
+
+# Claude Code local settings (per-machine)
+.claude/settings.local.json

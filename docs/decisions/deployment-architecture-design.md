@@ -14,7 +14,7 @@ Layer 2: K8s Platform (Manual → future cloud-init)
          kubeadm cluster + Ingress + cert-manager + ArgoCD
 
 Layer 1: Infrastructure (Terraform)
-         VCN, Compute, NLB, Block Volume, Object Storage
+         VCN, Compute, Reserved Public IP, Block Volume, Object Storage
 ```
 
 ## Layer 1: Infrastructure (Terraform)
@@ -25,7 +25,7 @@ Layer 1: Infrastructure (Terraform)
 |----------|-------------|
 | VCN + Subnet | 10.0.0.0/16, public subnet |
 | 3x VM.Standard.A1.Flex | 1 control plane (2 OCPU/12 GB) + 2 workers (1 OCPU/6 GB each) |
-| Network Load Balancer | Reserved public IP, TCP 80/443 listeners |
+| Reserved Public IP | Attached to the control plane private IP; TCP 80/443 served by the ingress controller |
 | Bastion Service | SSH management access |
 | cloud-init scripts | Base packages + Homebrew + dotfiles (control plane) |
 
@@ -69,7 +69,7 @@ Initial setup is manual to build understanding. Steps to automate via cloud-init
 7. Install Nginx Ingress Controller
 8. Install cert-manager + Let's Encrypt ClusterIssuer
 9. Install ArgoCD
-10. Point domain DNS to NLB public IP
+10. Point domain DNS to the reserved public IP
 
 ### Future Automation
 

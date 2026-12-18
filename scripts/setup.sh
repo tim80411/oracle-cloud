@@ -52,7 +52,7 @@ done
 
 # Set defaults for optional variables
 OCI_API_KEY_PATH="${OCI_API_KEY_PATH:-$HOME/.ssh/oci_api_key.pem}"
-OCI_SSH_KEY_PATH="${OCI_SSH_KEY_PATH:-$HOME/.ssh/id_rsa_oracle_cloud}"
+OCI_SSH_KEY_PATH="${OCI_SSH_KEY_PATH:-$HOME/.ssh/id_ed25519_oracle_cloud}"
 
 # Expand ~ to $HOME
 OCI_API_KEY_PATH="${OCI_API_KEY_PATH/#\~/$HOME}"
@@ -66,7 +66,7 @@ info "Configuration loaded from .env"
 
 if [[ ! -f "$OCI_SSH_KEY_PATH" ]]; then
     info "Generating SSH key for VM access..."
-    ssh-keygen -t rsa -b 4096 -f "$OCI_SSH_KEY_PATH" -N ""
+    ssh-keygen -t ed25519 -f "$OCI_SSH_KEY_PATH" -N ""
     info "SSH key generated: $OCI_SSH_KEY_PATH"
 else
     info "SSH key already exists: $OCI_SSH_KEY_PATH"

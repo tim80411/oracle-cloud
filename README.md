@@ -5,7 +5,7 @@ Self-managed Kubernetes cluster on Oracle Cloud Infrastructure (OCI) using **onl
 ## Architecture
 
 3-layer deployment:
-- **Layer 1 (Terraform):** VCN, 3x ARM VMs (A1.Flex), NLB, Bastion, Block Volume, Object Storage
+- **Layer 1 (Terraform):** VCN, 3x ARM VMs (A1.Flex), Reserved Public IP (attached to the control plane), Bastion, Block Volume, Object Storage
 - **Layer 2 (cloud-init + scripts):** kubeadm K8s cluster, Flannel CNI, ingress-nginx, cert-manager, ArgoCD
 - **Layer 3 (GitOps):** ArgoCD syncs application manifests from this repo
 
@@ -25,11 +25,11 @@ Compute allocation: 1 control plane (2 OCPU/12 GB) + 2 workers (1 OCPU/6 GB each
 
 | Component | Version |
 |-----------|---------|
-| Kubernetes | v1.32.x |
+| Kubernetes | v1.32.13 |
 | Flannel | latest |
-| ingress-nginx | v1.12.0 |
+| ingress-nginx | v1.15.1 |
 | cert-manager | v1.19.3 |
-| ArgoCD | stable |
+| ArgoCD | v3.5.13 |
 
 ## Prerequisites
 
@@ -108,7 +108,7 @@ tf-oci init && tf-oci plan && tf-oci apply
 
 After `terraform apply`, cloud-init automatically prepares all nodes (~10-15 minutes).
 
-Nodes do not expose SSH port 22 to the internet. Connect through an OCI Bastion port-forwarding session (Tailscale is an optional alternative); see [docs/guides/ssh-access.md](docs/guides/ssh-access.md). In the commands below, `ssh <cp>`, `ssh <w1>` and `ssh <w2>` mean connecting to that node through the open tunnel (`ssh -i <key> -p 2222 -o HostKeyAlias=<node-name> ubuntu@127.0.0.1`, with a distinct `HostKeyAlias` per node such as `oci-cp`, `oci-worker-1`, `oci-worker-2`, because all tunnels share `127.0.0.1:2222`).
+Nodes do not expose SSH port 22 to the internet. Day-to-day access is via Tailscale; a newly built node is first reached through an OCI Bastion port-forwarding session; see [docs/guides/ssh-access.md](docs/guides/ssh-access.md). In the commands below, `ssh <cp>`, `ssh <w1>` and `ssh <w2>` mean connecting to that node through the open tunnel (`ssh -i <key> -p 2222 -o HostKeyAlias=<node-name> ubuntu@127.0.0.1`, with a distinct `HostKeyAlias` per node such as `oci-cp`, `oci-worker-1`, `oci-worker-2`, because all tunnels share `127.0.0.1:2222`).
 
 ```bash
 # 1. Wait for cloud-init to complete on Control Plane
@@ -134,7 +134,7 @@ ssh <w2>
 
 ArgoCD is installed by `init-control-plane.sh`. Admin password is saved to `~/argocd-admin-password.txt` on the Control Plane.
 
-Configure DNS A records pointing to the NLB Reserved IP, then set up ArgoCD to sync application manifests from this repo.
+Configure DNS A records pointing to the Reserved Public IP, then set up ArgoCD to sync application manifests from this repo.
 
 ### Verification
 
@@ -142,7 +142,7 @@ Configure DNS A records pointing to the NLB Reserved IP, then set up ArgoCD to s
 kubectl get nodes                    # 3 nodes Ready
 kubectl get pods -A                  # All system pods Running
 kubectl get clusterissuer            # letsencrypt-prod Ready
-curl http://<NLB-IP>                 # NLB reachable
+curl http://<INGRESS-IP>             # Reserved Public IP reachable
 ```
 
 ## VM Rebuild
@@ -164,14 +164,14 @@ ssh-keygen -R oci-worker-2
 
 **Notes:**
 - Control Plane Private IP is fixed at `10.0.0.3` (survives rebuild)
-- NLB Reserved IP is static (survives rebuild)
+- Reserved Public IP is static (survives rebuild)
 - Block Volume data is preserved (`prevent_destroy` enabled)
 - Public IPs will change; reconnect through a new Bastion session (see [docs/guides/ssh-access.md](docs/guides/ssh-access.md)) — cloud-init does not install Tailscale
 - cloud-init takes ~10-15 minutes, check with `cat /tmp/cloud-init-done`
 
 ## Key Constraints
 
-- **Always Free limits are hard ceilings:** 4 ARM OCPU, 24 GB RAM, 200 GB block storage, 1 NLB, 20 GB object storage
+- **Always Free limits are hard ceilings:** 4 ARM OCPU, 24 GB RAM, 200 GB block storage, 20 GB object storage
 - **Storage fully utilized:** 3x50 GB boot volumes + 1x50 GB block volume = 200 GB
 - **Idle reclaim risk:** Instances idle for 7 days (CPU/network/memory all <20%) may be reclaimed
 - **Home region only:** All Always Free resources must be in your home region
@@ -192,7 +192,7 @@ docs/
   layer2-manual-setup.md                # Step-by-step K8s setup guide
   layer2-installation-report.md         # Detailed installation report with K8s concepts
   troubleshooting.md                    # Common issues and solutions
-  2026-02-10-nlb-troubleshooting.md     # NLB-specific troubleshooting
+  2026-02-10-nlb-troubleshooting.md     # Ingress public IP troubleshooting record
   always-free-resources.md              # OCI Always Free reference
   plans/                                # Design documents
 ```
@@ -219,11 +219,10 @@ See **[Troubleshooting Guide](docs/troubleshooting.md)** for detailed steps.
 | ARM Instance "Out of capacity" | Retry at different times, try other AD |
 | API Key auth failure | Verify fingerprint, check `~/.oci/config` |
 | Permission Denied | Verify IAM policies, join Administrators group |
-| NLB Backend unhealthy | Verify Ingress uses hostNetwork on 80/443 |
-| NLB Health OK but external timeout | Check Reserved IP binding, use tcpdump |
+| External traffic times out | Check Reserved IP binding, verify Ingress uses hostNetwork on 80/443 |
 | iptables blocking traffic | cloud-init should handle this; check `iptables -L INPUT -n` |
 | Ingress not listening on 80/443 | `init-control-plane.sh` patches hostNetwork automatically |
-| NLB Reserved IP binding lost | Taint-rebuild NLB (see NLB troubleshooting doc) |
+| Reserved IP binding lost | Re-bind with `tf-oci apply -target=oci_core_public_ip.nlb` (plan must be an in-place update; never taint it, or the address changes) |
 
 ## For AI
 

@@ -132,8 +132,8 @@ write_files:
 
       echo ""
       echo "=== Installing ingress-nginx ==="
-      kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.0/deploy/static/provider/baremetal/deploy.yaml
-      # Patch to use hostNetwork so NLB can reach ingress controller directly on port 80/443
+      kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.15.1/deploy/static/provider/baremetal/deploy.yaml
+      # Patch to use hostNetwork so the controller listens directly on the node's port 80/443
       kubectl patch deployment ingress-nginx-controller -n ingress-nginx \
         --type=json -p='[{"op": "add", "path": "/spec/template/spec/hostNetwork", "value": true}]'
 
@@ -166,7 +166,7 @@ write_files:
       echo "=== Installing ArgoCD ==="
       kubectl create namespace argocd || true
       # Use server-side apply to handle large CRD annotations (applicationsets.argoproj.io)
-      kubectl apply -n argocd --server-side=true -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+      kubectl apply -n argocd --server-side=true -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.5.13/manifests/install.yaml
       echo ""
       wait_for_pods_warn "app.kubernetes.io/name=argocd-server" "argocd" 120
 
@@ -198,7 +198,7 @@ write_files:
       echo "Next steps:"
       echo "1. On worker nodes, run: ./join-cluster.sh"
       echo "2. Verify: kubectl get nodes && kubectl get pods -A"
-      echo "3. Configure DNS A record to NLB IP"
+      echo "3. Configure DNS A record to the reserved public IP"
 
   # ── Helper script: Setup ArgoCD Ingress with TLS ──
   # Separated from init because domain is a user choice.
@@ -213,7 +213,7 @@ write_files:
 
       # Setup ArgoCD Ingress with TLS via cert-manager
       # Prerequisites:
-      #   1. DNS A record pointing your domain to the NLB IP
+      #   1. DNS A record pointing your domain to the reserved public IP
       #   2. ingress-nginx controller running
       #   3. cert-manager + letsencrypt-prod ClusterIssuer ready
       #
@@ -273,7 +273,7 @@ write_files:
       echo "Ingress created for https://${DOMAIN}"
       echo ""
       echo "Checklist:"
-      echo "  1. Ensure DNS A record: ${DOMAIN} -> <NLB_IP>"
+      echo "  1. Ensure DNS A record: ${DOMAIN} -> <INGRESS_IP>"
       echo "  2. Wait ~1-2 min for cert-manager to issue TLS certificate"
       echo "  3. Check certificate: kubectl get certificate -n argocd"
       echo "  4. Access: https://${DOMAIN}"
@@ -285,7 +285,7 @@ runcmd:
   - iptables -I INPUT 5 -s 10.0.0.0/24 -j ACCEPT
   - iptables -I INPUT 5 -s 10.244.0.0/16 -j ACCEPT
   - iptables -D FORWARD -j REJECT --reject-with icmp-host-prohibited || true
-  # Allow HTTP/HTTPS from any source (for NLB with preserve-source + direct access)
+  # Allow HTTP/HTTPS from any source (traffic arrives via the reserved public IP)
   - iptables -I INPUT 5 -p tcp --dport 80 -j ACCEPT
   - iptables -I INPUT 5 -p tcp --dport 443 -j ACCEPT
   - netfilter-persistent save

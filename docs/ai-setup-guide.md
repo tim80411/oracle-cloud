@@ -67,7 +67,7 @@ cd .. && tf-oci init && tf-oci plan && tf-oci apply
 
 > `tf-oci` is a shell alias for `AWS_PROFILE=oci terraform`. If the user hasn't set it up, they can run `alias tf-oci="AWS_PROFILE=oci terraform"` or use the full command directly.
 
-**What this creates:** VCN, 3 ARM VMs (A1.Flex), Network Load Balancer, Bastion, Block Volume.
+**What this creates:** VCN, 3 ARM VMs (A1.Flex), Reserved Public IP (attached to the control plane), Bastion, Block Volume.
 
 **After apply:** All 3 VMs start running cloud-init automatically (~10-15 minutes).
 
@@ -88,7 +88,7 @@ This script performs (in order):
 1. `kubeadm init` with Pod CIDR `10.244.0.0/16`
 2. Flannel CNI deployment
 3. Removes `control-plane` taint (makes CP schedulable for workloads)
-4. ingress-nginx v1.12.0 with `hostNetwork` patch (required for NLB)
+4. ingress-nginx v1.15.1 with `hostNetwork` patch (required so the controller listens on the node's port 80/443)
 5. cert-manager v1.19.3 + `letsencrypt-prod` ClusterIssuer
 6. ArgoCD installation
 
@@ -121,20 +121,14 @@ Run on the Control Plane:
 ```bash
 kubectl get nodes                  # Expect: 3 nodes, all Ready
 kubectl get pods -A                # Expect: all system pods Running
-curl http://<NLB-IP>               # Expect: NLB reachable (may return 404, that's OK)
+curl http://<INGRESS-IP>           # Expect: reachable (may return 404, that's OK)
 ```
 
-Run locally (from the repo root):
-
-```bash
-./scripts/check-nlb.sh            # Full NLB health check
-```
-
-If NLB check fails, see **Troubleshooting** section below.
+If the check fails, see **Troubleshooting** section below.
 
 ## Step 9: ArgoCD Ingress + HTTPS (Optional)
 
-**Prerequisite:** User must first set a DNS A record pointing their domain to the NLB Reserved IP.
+**Prerequisite:** User must first set a DNS A record pointing their domain to the Reserved Public IP.
 
 On the Control Plane:
 
@@ -159,31 +153,26 @@ Access ArgoCD:
 
 ## Troubleshooting
 
-### NLB Not Reachable
+### Ingress Public IP Not Reachable
 
-**When:** After `terraform apply`, or when `curl http://<NLB-IP>` fails.
+**When:** After `terraform apply`, or when `curl http://<INGRESS-IP>` fails.
 
-```bash
-./scripts/check-nlb.sh            # Diagnose: TCP, Reserved IP binding, backend health
-./scripts/check-nlb.sh --fix      # Same + show remediation commands
-```
-
-**Known trap:** NLB Reserved IP can **silently unbind** after infrastructure changes. Terraform state won't reflect this. The only way to detect it:
+**Known trap:** the Reserved Public IP can **silently unbind** after infrastructure changes. Terraform state won't reflect this. The only way to detect it:
 
 ```bash
 oci network public-ip get --public-ip-id <RESERVED_IP_OCID> | jq '.data["assigned-entity-id"]'
-# If null → IP is unbound, NLB traffic won't route
+# If null → IP is unbound, traffic won't reach the control plane
 ```
 
-**Fix — taint-rebuild NLB:**
+**Fix — re-bind the Reserved Public IP in place:**
 
 ```bash
 cd terraform
-tf-oci taint oci_network_load_balancer_network_load_balancer.k8s
-tf-oci taint oci_network_load_balancer_backend.control_plane_http
-tf-oci taint oci_network_load_balancer_backend.control_plane_https
-tf-oci plan && tf-oci apply
+tf-oci plan -target=oci_core_public_ip.nlb    # must show: ~ update in-place (private_ip_id)
+tf-oci apply -target=oci_core_public_ip.nlb
 ```
+
+Never `taint` this resource: destroying a reserved IP releases it, and the replacement gets a different address, so every DNS A record pointing at it breaks.
 
 ### VM Rebuild
 
@@ -199,8 +188,8 @@ ssh-keygen -R oci-cp; ssh-keygen -R oci-worker-1; ssh-keygen -R oci-worker-2
 
 # 3. Repeat Steps 6-8 above
 
-# 4. Verify NLB
-./scripts/check-nlb.sh
+# 4. Verify ingress
+curl --max-time 5 http://<INGRESS-IP>
 ```
 
 **Notes:**
@@ -220,7 +209,6 @@ These are **hard limits** that cannot be worked around:
 | ARM OCPU | 4 total (2+1+1 allocated) |
 | RAM | 24 GB total (12+6+6 allocated) |
 | Block Storage | 200 GB (3×50 GB boot + 1×50 GB data = **fully used**) |
-| Network Load Balancer | 1 |
 | Object Storage | 20 GB |
 
 - **Idle reclaim:** Instances idle 7 days (CPU/network/memory all <20%) may be reclaimed by OCI
