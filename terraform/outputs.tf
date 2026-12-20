@@ -109,6 +109,11 @@ output "etcd_backup_writer_user_id" {
   value       = oci_identity_user.etcd_backup_writer.id
 }
 
+output "pv_backup_writer_user_id" {
+  description = "OCID of the create-only pv-backup user (its Customer Secret Key is created outside Terraform; see k8s-apps docs/pv-backup.md)"
+  value       = oci_identity_user.pv_backup_writer.id
+}
+
 # ──────────────────────────────────────────────
 # Monitoring (Loki)
 # ──────────────────────────────────────────────
